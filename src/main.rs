@@ -1,5 +1,6 @@
 mod ams;
 mod bluetooth;
+mod daemon;
 mod media;
 
 use anyhow::{Context, Result, bail};
@@ -26,6 +27,10 @@ async fn main() -> Result<()> {
 
     let session = Session::new().await?;
     let adapter = session.default_adapter().await?;
+
+    if command == "daemon" {
+        return daemon::run(&adapter, address).await;
+    }
 
     if command == "advertise" {
         return bluetooth::advertise(&adapter).await;
@@ -79,7 +84,7 @@ async fn main() -> Result<()> {
         if command == "watch" {
             let update = entity_update.context("Entity Update characteristic not found")?;
 
-            return ams::watch_metadata(&update).await;
+            return ams::watch_metadata(&device, &update).await;
         }
 
         let command_id: u8 = match command.as_str() {

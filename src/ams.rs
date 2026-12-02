@@ -1,10 +1,14 @@
 use crate::media::MediaState;
-use anyhow::{Context, Result};
-use bluer::gatt::{
-    WriteOp,
-    remote::{Characteristic, CharacteristicWriteRequest},
+use anyhow::{Context, Result, bail};
+use bluer::{
+    Device,
+    gatt::{
+        WriteOp,
+        remote::{Characteristic, CharacteristicWriteRequest},
+    },
 };
 use futures::{StreamExt, pin_mut};
+use std::time::Duration;
 
 pub async fn write_request(characteristic: &Characteristic, data: &[u8]) -> Result<()> {
     characteristic
@@ -20,7 +24,19 @@ pub async fn write_request(characteristic: &Characteristic, data: &[u8]) -> Resu
     Ok(())
 }
 
-pub async fn watch_metadata(characteristic: &Characteristic) -> Result<()> {
+pub async fn watch_metadata(device: &Device, characteristic: &Characteristic) -> Result<()> {
+    tokio::select! {
+        result = listen_metadata(device, characteristic) => result,
+
+        result = tokio::signal::ctrl_c() => {
+            result?;
+            println!("[AMS] Listener stopped");
+            Ok(())
+        }
+    }
+}
+
+pub async fn listen_metadata(device: &Device, characteristic: &Characteristic) -> Result<()> {
     let notifications = characteristic
         .notify()
         .await
@@ -30,71 +46,54 @@ pub async fn watch_metadata(characteristic: &Characteristic) -> Result<()> {
 
     println!("[OK] Notifications enabled");
 
-    write_request(characteristic, &[0x02, 0x00, 0x01, 0x02, 0x03]).await?;
+    write_request(characteristic, &[0x02, 0x00, 0x01, 0x02, 0x03])
+        .await
+        .context("Failed to subscribe Track Entity")?;
 
-    write_request(characteristic, &[0x00, 0x00, 0x01, 0x02]).await?;
+    write_request(characteristic, &[0x00, 0x00, 0x01, 0x02])
+        .await
+        .context("Failed to subscribe Player Entity")?;
 
     println!("[OK] Metadata subscribed");
-    println!("Listening for AMS updates...");
-    println!("Press Ctrl+C to stop.\n");
+    println!("[AMS] Listener active");
 
-    let shutdown = tokio::signal::ctrl_c();
-    pin_mut!(shutdown);
     let mut state = MediaState::default();
+
+    let mut health_check = tokio::time::interval(Duration::from_secs(3));
+
+    health_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    health_check.tick().await;
 
     loop {
         tokio::select! {
             packet = notifications.next() => {
                 match packet {
                     Some(data) => {
-                        parse_update(&data);
-
                         if state.update(&data) {
-                            println!("\n[MediaState] {:#?}\n", state);
+                            println!("[MediaState] {:?}", state);
                         }
                     }
+
                     None => {
-                        println!("Notification stream ended.");
-                        break;
+                        bail!("AMS notification stream ended");
                     }
                 }
             }
 
-            result = &mut shutdown => {
-                result?;
-                println!("\nListener stopped.");
-                break;
+            _ = health_check.tick() => {
+                if !device.is_connected().await? {
+                    bail!("Bluetooth disconnected");
+                }
+
+                if !device.is_services_resolved().await? {
+                    bail!("GATT services unresolved");
+                }
+
+                if characteristic.notifying().await? != Some(true) {
+                    bail!("GATT notifications inactive");
+                }
             }
         }
-    }
-
-    Ok(())
-}
-
-fn parse_update(data: &[u8]) {
-    if data.len() < 3 {
-        return;
-    }
-
-    let entity = data[0];
-    let attribute = data[1];
-    let flags = data[2];
-    let value = String::from_utf8_lossy(&data[3..]);
-
-    let name = match (entity, attribute) {
-        (0x00, 0x00) => "Player",
-        (0x00, 0x01) => "Playback",
-        (0x00, 0x02) => "Volume",
-        (0x02, 0x00) => "Artist",
-        (0x02, 0x01) => "Album",
-        (0x02, 0x02) => "Title",
-        (0x02, 0x03) => "Duration",
-        _ => "Unknown",
-    };
-
-    if flags & 0x01 != 0 {
-        println!("[{}] {} (truncated)", name, value);
-    } else {
-        println!("[{}] {}", name, value);
     }
 }
