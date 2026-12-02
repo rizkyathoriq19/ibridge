@@ -12,6 +12,11 @@ use bluer::{
 
 use futures::{StreamExt, pin_mut};
 use std::time::Duration;
+use uuid::Uuid;
+
+const ENTITY_ATTRIBUTE_UUID: Uuid = Uuid::from_u128(0xc6b2f38c23ab46d8a6aba3a870bbd5d7);
+
+const FLAG_TRUNCATED: u8 = 0x01;
 
 pub async fn write_request(characteristic: &Characteristic, data: &[u8]) -> Result<()> {
     characteristic
@@ -25,6 +30,66 @@ pub async fn write_request(characteristic: &Characteristic, data: &[u8]) -> Resu
         .await?;
 
     Ok(())
+}
+
+async fn find_entity_attribute(device: &Device, update: &Characteristic) -> Result<Characteristic> {
+    let service = device.service(update.service_id()).await?;
+
+    for characteristic in service.characteristics().await? {
+        if characteristic.uuid().await? == ENTITY_ATTRIBUTE_UUID {
+            return Ok(characteristic);
+        }
+    }
+
+    bail!("AMS Entity Attribute not found")
+}
+
+fn is_truncated(data: &[u8]) -> bool {
+    data.len() >= 3 && data[2] & FLAG_TRUNCATED != 0
+}
+
+fn build_full_update(entity: u8, attribute: u8, value: &[u8]) -> Vec<u8> {
+    let mut packet = Vec::with_capacity(3 + value.len());
+
+    packet.extend_from_slice(&[entity, attribute, 0x00]);
+    packet.extend_from_slice(value);
+
+    packet
+}
+
+async fn recover_truncated(
+    device: &Device,
+    update: &Characteristic,
+    data: &[u8],
+) -> Result<Vec<u8>> {
+    if data.len() < 3 {
+        bail!("Invalid AMS packet");
+    }
+
+    let entity = data[0];
+    let attribute = data[1];
+
+    println!(
+        "[AMS] Truncated attribute: entity={}, attribute={}, bytes={}",
+        entity,
+        attribute,
+        data.len() - 3,
+    );
+
+    let characteristic = find_entity_attribute(device, update).await?;
+
+    write_request(&characteristic, &[entity, attribute])
+        .await
+        .context("Failed to select Entity Attribute")?;
+
+    let value = characteristic
+        .read()
+        .await
+        .context("Failed to read full Entity Attribute")?;
+
+    println!("[AMS] Full attribute recovered: {} bytes", value.len());
+
+    Ok(build_full_update(entity, attribute, &value))
 }
 
 pub async fn watch_metadata(device: &Device, characteristic: &Characteristic) -> Result<()> {
@@ -85,6 +150,25 @@ pub async fn listen_metadata(
             packet = notifications.next() => {
                 match packet {
                     Some(data) => {
+                        let data = if is_truncated(&data) {
+                            match recover_truncated(
+                                device,
+                                characteristic,
+                                &data,
+                            ).await {
+                                Ok(full) => full,
+
+                                Err(error) => {
+                                    eprintln!(
+                                        "[AMS] Attribute recovery failed: {error:#}"
+                                    );
+                                    continue;
+                                }
+                            }
+                        } else {
+                            data
+                        };
+
                         if state.update(&data) {
                             println!("[MediaState] {:?}", state);
 
@@ -120,5 +204,34 @@ pub async fn listen_metadata(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_truncated_metadata() {
+        assert!(is_truncated(b"\x02\x02\x01Partial title"));
+
+        assert!(!is_truncated(b"\x02\x02\x00Complete title"));
+
+        assert!(!is_truncated(&[]));
+        assert!(!is_truncated(&[0x02, 0x02]));
+    }
+
+    #[test]
+    fn recovered_metadata_updates_state() {
+        let value = "The flowers are also noisy".as_bytes();
+
+        let packet = build_full_update(0x02, 0x02, value);
+
+        let mut state = MediaState::default();
+
+        assert!(!is_truncated(&packet));
+        assert!(state.update(&packet));
+
+        assert_eq!(state.title.as_deref(), Some("The flowers are also noisy"));
     }
 }
