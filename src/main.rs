@@ -1,4 +1,5 @@
 mod ams;
+mod bluetooth;
 mod media;
 
 use anyhow::{Context, Result, bail};
@@ -25,6 +26,11 @@ async fn main() -> Result<()> {
 
     let session = Session::new().await?;
     let adapter = session.default_adapter().await?;
+
+    if command == "advertise" {
+        return bluetooth::advertise(&adapter).await;
+    }
+
     let device = adapter.device(address)?;
 
     println!("iBridge v0.1.0-dev");
