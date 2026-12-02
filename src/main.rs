@@ -1,4 +1,5 @@
 mod ams;
+mod media;
 
 use anyhow::{Context, Result, bail};
 use bluer::{Address, Session};

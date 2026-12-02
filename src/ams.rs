@@ -1,3 +1,4 @@
+use crate::media::MediaState;
 use anyhow::{Context, Result};
 use bluer::gatt::{
     WriteOp,
@@ -39,12 +40,19 @@ pub async fn watch_metadata(characteristic: &Characteristic) -> Result<()> {
 
     let shutdown = tokio::signal::ctrl_c();
     pin_mut!(shutdown);
+    let mut state = MediaState::default();
 
     loop {
         tokio::select! {
             packet = notifications.next() => {
                 match packet {
-                    Some(data) => parse_update(&data),
+                    Some(data) => {
+                        parse_update(&data);
+
+                        if state.update(&data) {
+                            println!("\n[MediaState] {:#?}\n", state);
+                        }
+                    }
                     None => {
                         println!("Notification stream ended.");
                         break;
