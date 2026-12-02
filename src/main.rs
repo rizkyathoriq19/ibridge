@@ -2,6 +2,7 @@ mod ams;
 mod bluetooth;
 mod daemon;
 mod media;
+mod mpris;
 
 use anyhow::{Context, Result, bail};
 use bluer::{Address, Session};

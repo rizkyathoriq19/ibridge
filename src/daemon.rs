@@ -1,3 +1,4 @@
+use crate::mpris::Mpris;
 use crate::{AMS_SERVICE, ENTITY_UPDATE, ams, bluetooth};
 
 use anyhow::{Result, bail};
@@ -17,8 +18,9 @@ pub async fn run(adapter: &Adapter, address: Address) -> Result<()> {
     println!("[Daemon] Running");
     println!("[Daemon] Press Ctrl+C to stop");
 
+    let mpris = Mpris::start(adapter, address).await?;
     tokio::select! {
-        _ = reconnect_loop(adapter, address) => {}
+        _ = reconnect_loop(adapter, address, &mpris) => {}
 
         result = tokio::signal::ctrl_c() => {
             result?;
@@ -35,11 +37,11 @@ pub async fn run(adapter: &Adapter, address: Address) -> Result<()> {
     Ok(())
 }
 
-async fn reconnect_loop(adapter: &Adapter, address: Address) {
+async fn reconnect_loop(adapter: &Adapter, address: Address, mpris: &Mpris) {
     loop {
         println!("[Connection] Checking iPhone...");
 
-        match connect_session(adapter, address).await {
+        match connect_session(adapter, address, mpris).await {
             Ok(()) => {
                 println!("[Connection] Session ended");
             }
@@ -49,13 +51,17 @@ async fn reconnect_loop(adapter: &Adapter, address: Address) {
             }
         }
 
+        if let Err(error) = mpris.publish(None, false).await {
+            eprintln!("[MPRIS] Failed to clear state: {error:#}");
+        }
+
         println!("[Connection] Retrying in 3 seconds...");
 
         tokio::time::sleep(Duration::from_secs(3)).await;
     }
 }
 
-async fn connect_session(adapter: &Adapter, address: Address) -> Result<()> {
+async fn connect_session(adapter: &Adapter, address: Address, mpris: &Mpris) -> Result<()> {
     let device = adapter.device(address)?;
 
     if !device.is_connected().await? {
@@ -80,7 +86,7 @@ async fn connect_session(adapter: &Adapter, address: Address) -> Result<()> {
 
             println!("[OK] Entity Update found");
 
-            return ams::listen_metadata(&device, &characteristic).await;
+            return ams::listen_metadata(&device, &characteristic, Some(mpris)).await;
         }
 
         bail!("Entity Update characteristic not found");

@@ -1,4 +1,6 @@
 use crate::media::MediaState;
+use crate::mpris::Mpris;
+
 use anyhow::{Context, Result, bail};
 use bluer::{
     Device,
@@ -7,6 +9,7 @@ use bluer::{
         remote::{Characteristic, CharacteristicWriteRequest},
     },
 };
+
 use futures::{StreamExt, pin_mut};
 use std::time::Duration;
 
@@ -26,7 +29,11 @@ pub async fn write_request(characteristic: &Characteristic, data: &[u8]) -> Resu
 
 pub async fn watch_metadata(device: &Device, characteristic: &Characteristic) -> Result<()> {
     tokio::select! {
-        result = listen_metadata(device, characteristic) => result,
+        result = listen_metadata(
+            device,
+            characteristic,
+            None,
+        ) => result,
 
         result = tokio::signal::ctrl_c() => {
             result?;
@@ -36,7 +43,11 @@ pub async fn watch_metadata(device: &Device, characteristic: &Characteristic) ->
     }
 }
 
-pub async fn listen_metadata(device: &Device, characteristic: &Characteristic) -> Result<()> {
+pub async fn listen_metadata(
+    device: &Device,
+    characteristic: &Characteristic,
+    mpris: Option<&Mpris>,
+) -> Result<()> {
     let notifications = characteristic
         .notify()
         .await
@@ -59,6 +70,10 @@ pub async fn listen_metadata(device: &Device, characteristic: &Characteristic) -
 
     let mut state = MediaState::default();
 
+    if let Some(mpris) = mpris {
+        mpris.publish(Some(&state), false).await?;
+    }
+
     let mut health_check = tokio::time::interval(Duration::from_secs(3));
 
     health_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -72,6 +87,16 @@ pub async fn listen_metadata(device: &Device, characteristic: &Characteristic) -
                     Some(data) => {
                         if state.update(&data) {
                             println!("[MediaState] {:?}", state);
+
+                            if let Some(mpris) = mpris {
+                                let playback_sample =
+                                    data.starts_with(&[0x00, 0x01]);
+
+                                mpris.publish(
+                                    Some(&state),
+                                    playback_sample,
+                                ).await?;
+                            }
                         }
                     }
 
