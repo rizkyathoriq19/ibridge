@@ -251,3 +251,128 @@ body,
   }
 }
 
+/* Desktop layout refinement */
+
+.main-content {
+  width: 100%;
+  max-width: 1200px;
+  margin-inline: auto;
+  padding: 32px;
+  gap: 24px;
+}
+
+.overview-grid {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 1.5fr)
+    minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.artwork {
+  width: 96px;
+  height: 96px;
+}
+
+.track-text h3 {
+  font-size: 24px;
+  line-height: 1.35;
+  font-weight: 400;
+}
+
+.media-controls {
+  gap: 16px;
+
+  button {
+    min-width: 48px;
+  }
+}
+
+@media (max-width: 1100px) {
+  .overview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .main-content {
+    padding: 16px;
+  }
+
+  .artwork {
+    width: 64px;
+    height: 64px;
+  }
+}
+
+
+/* Device information */
+
+.device-card {
+  padding: 24px;
+  min-width: 0;
+}
+
+.device-heading {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 24px 0;
+}
+
+.device-icon {
+  width: 80px;
+  height: 100px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  color: #78a9ff;
+  background: var(--cds-layer-02);
+}
+
+.device-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+
+  h3 {
+    font-size: 24px;
+    font-weight: 400;
+    margin-bottom: 4px;
+  }
+}
+
+.battery-section {
+  padding: 16px 0;
+  border-top: 1px solid
+    var(--cds-border-subtle);
+}
+
+.battery-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+
+  strong {
+    margin-left: auto;
+    font-weight: 500;
+  }
+}
+
+.battery-track {
+  height: 4px;
+  margin-top: 16px;
+  background: var(--cds-layer-03);
+  overflow: hidden;
+}
+
+.battery-value {
+  height: 100%;
+  transition: width 250ms ease;
+}
+
+.device-card .details {
+  margin-top: 0;
+}
+

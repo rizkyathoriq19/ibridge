@@ -1,7 +1,13 @@
+mod device;
 mod mpris;
 
 use tauri::{Manager, State};
 use zbus::Connection;
+
+#[tauri::command]
+async fn get_device() -> Result<device::DeviceSnapshot, String> {
+    device::snapshot().await
+}
 
 #[tauri::command]
 async fn get_media(connection: State<'_, Connection>) -> Result<mpris::MediaSnapshot, String> {
@@ -24,7 +30,11 @@ pub fn run() {
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_media, media_control,])
+        .invoke_handler(tauri::generate_handler![
+            get_device,
+            get_media,
+            media_control,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running iBridge");
 }

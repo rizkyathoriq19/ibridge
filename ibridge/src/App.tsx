@@ -1,12 +1,12 @@
 
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import DeviceCard from "./components/DeviceCard";
 
 import {
   Theme,
   Button,
   Tile,
-  Tag,
   InlineNotification,
 } from "@carbon/react";
 
@@ -122,44 +122,10 @@ function App() {
       : 0;
 
   const serviceCard = (
-    <Tile className="service-card">
-      <div className="section-label">
-        MEDIA SERVICE
-      </div>
-
-      <div className="service-heading">
-        <h3>Apple iPhone</h3>
-
-        <Tag type={mediaReady ? "green" : "gray"}>
-          {mediaReady
-            ? "Available"
-            : "Waiting for media"}
-        </Tag>
-      </div>
-
-      <p className="muted">
-        Apple Media Service
-      </p>
-
-      <div className="details">
-        <div>
-          <span>Connection policy</span>
-          <span>BLE-first</span>
-        </div>
-
-        <div>
-          <span>MPRIS interface</span>
-          <span>
-            {available ? "Available" : "Unavailable"}
-          </span>
-        </div>
-
-        <div>
-          <span>Audio transport</span>
-          <span>Not managed by iBridge</span>
-        </div>
-      </div>
-    </Tile>
+    <DeviceCard
+      mediaReady={mediaReady}
+      available={available}
+    />
   );
 
   const mediaCard = (
@@ -317,10 +283,10 @@ function App() {
           )}
 
           {page === "Overview" && (
-            <>
-              {serviceCard}
+            <div className="overview-grid">
               {mediaCard}
-            </>
+              {serviceCard}
+            </div>
           )}
 
           {page === "Media" && mediaCard}
