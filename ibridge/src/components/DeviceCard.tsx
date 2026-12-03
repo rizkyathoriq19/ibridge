@@ -1,6 +1,5 @@
 
-import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { useLiveSnapshot } from "../hooks/useLiveSnapshot";
 
 import {
   Tile,
@@ -42,43 +41,14 @@ export default function DeviceCard({
   mediaReady,
   available,
 }: Props) {
-  const [device, setDevice] =
-    useState<DeviceSnapshot | null>(null);
-
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    let disposed = false;
-    let timer: ReturnType<typeof setTimeout>;
-
-    async function refresh() {
-      try {
-        const snapshot =
-          await invoke<DeviceSnapshot>("get_device");
-
-        if (!disposed) {
-          setDevice(snapshot);
-          setError("");
-        }
-      } catch (err) {
-        if (!disposed) {
-          setDevice(null);
-          setError(String(err));
-        }
-      } finally {
-        if (!disposed) {
-          timer = setTimeout(refresh, 5000);
-        }
-      }
-    }
-
-    void refresh();
-
-    return () => {
-      disposed = true;
-      clearTimeout(timer);
-    };
-  }, []);
+  const {
+    snapshot: device,
+    error,
+  } = useLiveSnapshot<DeviceSnapshot>(
+    "get_device",
+    "device-changed",
+    30000,
+  );
 
   return (
     <Tile className="device-card">
@@ -93,6 +63,7 @@ export default function DeviceCard({
 
         <div className="device-name">
           <h3>{device?.name || "Apple iPhone"}</h3>
+
           <p className="muted">
             {device?.address || "Bluetooth device"}
           </p>
@@ -120,6 +91,7 @@ export default function DeviceCard({
       <div className="battery-section">
         <div className="battery-heading">
           <BatteryFull size={20} />
+
           <span>Battery</span>
 
           <strong>
@@ -156,7 +128,11 @@ export default function DeviceCard({
         <div>
           <span>Pairing</span>
           <span>
-            {status(device?.paired, "Paired", "Not paired")}
+            {status(
+              device?.paired,
+              "Paired",
+              "Not paired"
+            )}
           </span>
         </div>
 

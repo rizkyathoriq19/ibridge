@@ -20,6 +20,7 @@ pub struct MediaSnapshot {
     pub can_pause: bool,
     pub can_go_next: bool,
     pub can_go_previous: bool,
+    pub rate: f64,
 }
 
 fn text(values: &HashMap<String, OwnedValue>, key: &str) -> String {
@@ -82,11 +83,21 @@ pub async fn snapshot(connection: &Connection) -> Result<MediaSnapshot, String> 
         can_pause: boolean(&properties, "CanPause"),
         can_go_next: boolean(&properties, "CanGoNext"),
         can_go_previous: boolean(&properties, "CanGoPrevious"),
+        rate: properties
+            .get("Rate")
+            .and_then(|value| f64::try_from(value).ok())
+            .unwrap_or(1.0),
     })
 }
 
 pub async fn control(connection: &Connection, action: &str) -> Result<(), String> {
+    let interface = match action {
+        "volume-up" | "volume-down" => "org.ibridge.MediaControl1",
+        _ => PLAYER,
+    };
     let method = match action {
+        "volume-up" => "VolumeUp",
+        "volume-down" => "VolumeDown",
         "play" => "Play",
         "pause" => "Pause",
         "play-pause" => "PlayPause",
@@ -95,7 +106,7 @@ pub async fn control(connection: &Connection, action: &str) -> Result<(), String
         _ => return Err("Unsupported media command".into()),
     };
 
-    let proxy = Proxy::new(connection, SERVICE, PATH, PLAYER)
+    let proxy = Proxy::new(connection, SERVICE, PATH, interface)
         .await
         .map_err(|e| e.to_string())?;
 

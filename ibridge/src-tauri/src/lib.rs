@@ -1,8 +1,24 @@
 mod device;
+mod events;
 mod mpris;
 
-use tauri::{Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use zbus::Connection;
+
+#[tauri::command]
+async fn list_devices() -> Result<Vec<device::KnownDevice>, String> {
+    device::list_devices().await
+}
+
+#[tauri::command]
+async fn select_device(app: AppHandle, id: String) -> Result<(), String> {
+    let result = device::select_device(&id).await;
+
+    let _ = app.emit("device-changed", ());
+    let _ = app.emit("media-changed", ());
+
+    result
+}
 
 #[tauri::command]
 async fn get_device() -> Result<device::DeviceSnapshot, String> {
@@ -28,9 +44,13 @@ pub fn run() {
 
             app.manage(connection);
 
+            events::start(app.handle().clone());
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            list_devices,
+            select_device,
             get_device,
             get_media,
             media_control,

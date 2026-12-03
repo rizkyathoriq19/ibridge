@@ -288,6 +288,35 @@ impl Player {
     }
 }
 
+struct RelativeVolume;
+
+#[interface(name = "org.ibridge.MediaControl1")]
+impl RelativeVolume {
+    async fn volume_up(
+        &self,
+        #[zbus(object_server)] server: &zbus::ObjectServer,
+    ) -> fdo::Result<()> {
+        let interface = server
+            .interface::<_, Player>(PATH)
+            .await
+            .map_err(|e| fdo::Error::Failed(e.to_string()))?;
+        let player = interface.get().await;
+        player.send(0x05).await
+    }
+
+    async fn volume_down(
+        &self,
+        #[zbus(object_server)] server: &zbus::ObjectServer,
+    ) -> fdo::Result<()> {
+        let interface = server
+            .interface::<_, Player>(PATH)
+            .await
+            .map_err(|e| fdo::Error::Failed(e.to_string()))?;
+        let player = interface.get().await;
+        player.send(0x06).await
+    }
+}
+
 pub struct Mpris {
     connection: Connection,
 }
@@ -313,6 +342,7 @@ impl Mpris {
             )
             .await?;
 
+        connection.object_server().at(PATH, RelativeVolume).await?;
         connection.request_name(BUS_NAME).await?;
 
         println!("[OK] MPRIS registered: {}", BUS_NAME);
