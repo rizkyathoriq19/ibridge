@@ -1,0 +1,253 @@
+
+@use '@carbon/react';
+
+html,
+body,
+#root {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  background: #161616;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+.app {
+  min-height: 100vh;
+  background: var(--cds-background);
+  color: var(--cds-text-primary);
+  display: flex;
+  flex-direction: column;
+}
+
+.app-header {
+  height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 16px;
+  border-bottom: 1px solid
+    var(--cds-border-subtle);
+}
+
+.brand {
+  font-size: 19px;
+  font-weight: 600;
+
+  span {
+    color: #78a9ff;
+  }
+}
+
+.app-body {
+  display: flex;
+  flex: 1;
+}
+
+.sidebar {
+  width: 200px;
+  flex-shrink: 0;
+  background: var(--cds-layer-01);
+  border-right: 1px solid
+    var(--cds-border-subtle);
+
+  .section-label {
+    padding: 24px 16px 12px;
+  }
+}
+
+.nav-item {
+  width: 100%;
+  height: 44px;
+  text-align: left;
+  padding: 0 16px;
+  background: transparent;
+  color: var(--cds-text-secondary);
+  border: 0;
+  border-left: 3px solid transparent;
+  cursor: pointer;
+  font: inherit;
+
+  &:hover {
+    background: var(--cds-layer-hover-01);
+  }
+
+  &.active {
+    background: var(--cds-layer-selected-01);
+    border-left-color: #78a9ff;
+    color: var(--cds-text-primary);
+    font-weight: 600;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--cds-focus);
+    outline-offset: -2px;
+  }
+}
+
+.main-content {
+  flex: 1;
+  min-width: 0;
+  padding: 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.page-heading {
+  h1 {
+    font-size: 32px;
+    font-weight: 400;
+    margin-bottom: 8px;
+  }
+}
+
+.muted {
+  color: var(--cds-text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.section-label {
+  font-size: 12px;
+  letter-spacing: 0.5px;
+  color: var(--cds-text-secondary);
+}
+
+.service-card,
+.media-card {
+  padding: 24px;
+}
+
+.service-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.details {
+  margin-top: 24px;
+
+  > div {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 0;
+    font-size: 13px;
+    border-top: 1px solid
+      var(--cds-border-subtle);
+
+    span:first-child {
+      color: var(--cds-text-secondary);
+    }
+  }
+}
+
+.track-info {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin: 24px 0;
+}
+
+.artwork {
+  width: 80px;
+  height: 80px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  font-size: 36px;
+  color: #78a9ff;
+  background: var(--cds-layer-02);
+}
+
+.track-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+
+  h3 {
+    font-size: 20px;
+    margin-bottom: 8px;
+  }
+}
+
+.progress-track {
+  height: 4px;
+  background: var(--cds-border-strong);
+  overflow: hidden;
+}
+
+.progress-value {
+  height: 100%;
+  background: #78a9ff;
+  transition: width 250ms linear;
+}
+
+.time-labels {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--cds-text-secondary);
+}
+
+.media-controls {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 24px;
+
+  button {
+    min-width: 100px;
+    justify-content: center;
+  }
+}
+
+.statusbar {
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  font-size: 12px;
+  background: var(--cds-layer-01);
+  border-top: 1px solid
+    var(--cds-border-subtle);
+  color: var(--cds-text-secondary);
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #8d8d8d;
+
+  &.online {
+    background: #42be65;
+  }
+}
+
+.status-version {
+  margin-left: auto;
+}
+
+@media (max-width: 640px) {
+  .sidebar {
+    width: 120px;
+  }
+
+  .main-content {
+    padding: 16px;
+  }
+
+  .service-card,
+  .media-card {
+    padding: 16px;
+  }
+}
+
