@@ -372,7 +372,7 @@ function App() {
   return (
     <Theme theme="g100" className={`app ${miniMode ? "mini-mode" : focusMode ? "focus-mode" : ""}`} style={{ "--ib-accent": palette.accent, "--ib-tint": palette.tint } as CSSProperties}>
       <header className="app-header">
-        <div className="brand-mark"><Mobile size={20} /></div>
+        <div className="brand-mark"><img src="/ibridge.svg" alt="" width={32} height={32} /></div>
         <div className="brand">
           i<span>Bridge</span>
         </div>
