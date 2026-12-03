@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import type { NetworkMode } from "../preferences";
 
 export type Lyrics = { instrumental: boolean; plainLyrics: string | null; syncedLyrics: string | null };
 export type Lookup<T> = { status: "idle" | "loading" | "ready" | "missing" | "error"; data: T | null; error?: string };
@@ -74,9 +75,9 @@ async function removeCover(key: string) {
 const pendingLyrics = new Map<string, Promise<Lyrics | null>>();
 const pendingArt = new Map<string, Promise<string | null>>();
 
-function lookup<T>(key: string, cache: Map<string, T | null>, pending: Map<string, Promise<T | null>>, request: () => Promise<T | null>, max: number) {
+function lookup<T>(key: string, requestKey: string, cache: Map<string, T | null>, pending: Map<string, Promise<T | null>>, request: () => Promise<T | null>, max: number) {
   if (cache.has(key)) return Promise.resolve(cache.get(key) ?? null);
-  const existing = pending.get(key);
+  const existing = pending.get(requestKey);
   if (existing) return existing;
   const isArt = Object.is(cache, artCache);
   const source = async (): Promise<T | null> => {
@@ -89,6 +90,8 @@ function lookup<T>(key: string, cache: Map<string, T | null>, pending: Map<strin
     return value;
   };
   const task = source().then(value => {
+    const previous = cache.get(key);
+    if (value === null && previous != null) return previous;
     cache.set(key, value);
     if (Object.is(cache, artCache)) {
       if (value === null) missingArtUntil.set(key, Date.now() + MISSING_ART_TTL);
@@ -97,8 +100,8 @@ function lookup<T>(key: string, cache: Map<string, T | null>, pending: Map<strin
     }
     if (cache.size > max) { const first = cache.keys().next(); if (!first.done) cache.delete(first.value); }
     return value;
-  }).finally(() => pending.delete(key));
-  pending.set(key, task);
+  }).finally(() => pending.delete(requestKey));
+  pending.set(requestKey, task);
   return task;
 }
 
@@ -128,7 +131,7 @@ function useLookup<T>(enabled: boolean, key: string, command: string, args: Reco
     async function run() {
       if (disposed) return;
       try {
-        const data = await lookup(key, cache, pending, () => invoke<T | null>(command, JSON.parse(argsJson)), max);
+        const data = await lookup(key, JSON.stringify([key, args.networkMode]), cache, pending, () => invoke<T | null>(command, JSON.parse(argsJson)), max);
         if (!disposed) setState({ key, value: { status: data === null ? "missing" : "ready", data } });
       } catch (error) {
         if (disposed) return;
@@ -156,7 +159,7 @@ function sameContentTrack(a: ContentTrack | null, b: ContentTrack): boolean {
       && Math.abs(a.duration - b.duration) <= DURATION_TOLERANCE_SECONDS));
 }
 
-export function useTrackContent(enabled: boolean, title: string, artist: string, album: string, duration: number, retry: number) {
+export function useTrackContent(enabled: boolean, title: string, artist: string, album: string, duration: number, retry: number, networkMode: NetworkMode) {
   const trackTitle = title.trim();
   const trackArtist = artist.trim();
   const trackAlbum = album.trim();
@@ -184,10 +187,10 @@ export function useTrackContent(enabled: boolean, title: string, artist: string,
   const lyricKey = track ? JSON.stringify([track.title, track.artist, track.album, Math.round(track.duration)]) : "";
   const artKey = track ? artworkKey(track.artist, track.album) : "";
   const lyrics = useLookup(Boolean(track), lyricKey, "get_track_lyrics", {
-    title: track?.title ?? "", artist: track?.artist ?? "", album: track?.album ?? "", duration: Math.round(track?.duration ?? 0),
+    networkMode, title: track?.title ?? "", artist: track?.artist ?? "", album: track?.album ?? "", duration: Math.round(track?.duration ?? 0),
   }, lyricCache, pendingLyrics, 64, retry);
   const artwork = useLookup(Boolean(track), artKey, "get_album_artwork", {
-    artist: track?.artist ?? "", album: track?.album ?? "", title: track?.title ?? "",
+    networkMode, artist: track?.artist ?? "", album: track?.album ?? "", title: track?.title ?? "",
   }, artCache, pendingArt, 12, retry);
   if (valid && !track) {
     const loading = { status: "loading" as const, data: null };

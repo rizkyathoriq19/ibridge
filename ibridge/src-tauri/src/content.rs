@@ -10,14 +10,74 @@ static COVER_LOCK: Mutex<()> = Mutex::const_new(());
 static LYRICS_BACKOFF: Mutex<Option<std::time::Instant>> = Mutex::const_new(None);
 static COVER_BACKOFF: Mutex<Option<std::time::Instant>> = Mutex::const_new(None);
 
-fn client() -> Result<Client, String> {
-    Client::builder()
+// Separate connection pools keep a mode change from reusing a socket of another family.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum NetworkMode {
+    Auto,
+    Ipv4,
+    Ipv6,
+}
+
+static API_CLIENTS: [std::sync::OnceLock<Client>; 3] = [const { std::sync::OnceLock::new() }; 3];
+static IMAGE_CLIENTS: [std::sync::OnceLock<Client>; 3] = [const { std::sync::OnceLock::new() }; 3];
+
+fn network_client(mode: NetworkMode, image: bool) -> Result<Client, String> {
+    let index = match mode {
+        NetworkMode::Auto => 0,
+        NetworkMode::Ipv4 => 1,
+        NetworkMode::Ipv6 => 2,
+    };
+    let slot = if image {
+        &IMAGE_CLIENTS[index]
+    } else {
+        &API_CLIENTS[index]
+    };
+    if let Some(client) = slot.get() {
+        return Ok(client.clone());
+    }
+    let mut builder = Client::builder()
         .user_agent(AGENT)
         .https_only(true)
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(12))
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(if image { 25 } else { 30 }))
+        .pool_idle_timeout(Duration::from_secs(60))
+        .pool_max_idle_per_host(2);
+    // Respect system proxy settings. Family selection applies to the local TCP connection.
+    builder = match mode {
+        NetworkMode::Auto => builder,
+        NetworkMode::Ipv4 => {
+            builder.local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
+        }
+        NetworkMode::Ipv6 => {
+            builder.local_address(std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED))
+        }
+    };
+    if image {
+        builder = builder.redirect(reqwest::redirect::Policy::none());
+    }
+    let client = builder
         .build()
-        .map_err(|e| e.to_string())
+        .map_err(|_| "Unable to initialize HTTP client".to_string())?;
+    Ok(slot.get_or_init(|| client).clone())
+}
+
+fn log_response(response: &reqwest::Response) {
+    let family = match response.remote_addr() {
+        Some(addr) if addr.is_ipv4() => "IPv4",
+        Some(_) => "IPv6",
+        None => "unknown",
+    };
+    eprintln!(
+        "[Content][HTTP] {} {} {}",
+        response.url().host_str().unwrap_or("unknown"),
+        family,
+        response.status()
+    );
+}
+
+fn client(mode: NetworkMode) -> Result<Client, String> {
+    network_client(mode, false)
 }
 
 fn check_text(value: &str) -> Result<(), String> {
@@ -42,6 +102,7 @@ async fn check_response(
     response: reqwest::Response,
     backoff: &Mutex<Option<std::time::Instant>>,
 ) -> Result<reqwest::Response, String> {
+    log_response(&response);
     if response.status() == StatusCode::TOO_MANY_REQUESTS
         || response.status() == StatusCode::SERVICE_UNAVAILABLE
     {
@@ -76,6 +137,7 @@ pub async fn lyrics(
     artist: String,
     album: String,
     duration: f64,
+    network_mode: NetworkMode,
 ) -> Result<Option<Lyrics>, String> {
     for field in [&title, &artist, &album] {
         check_text(field)?;
@@ -86,7 +148,7 @@ pub async fn lyrics(
     let _guard = LYRICS_LOCK.lock().await;
     check_backoff(&LYRICS_BACKOFF).await?;
     tokio::time::sleep(Duration::from_millis(400)).await;
-    let client = client()?;
+    let client = client(network_mode)?;
     let mut query = vec![("track_name", title), ("artist_name", artist)];
     if !album.trim().is_empty() {
         query.push(("album_name", album));
@@ -99,7 +161,7 @@ pub async fn lyrics(
         .query(&query)
         .send()
         .await
-        .map_err(|_| "Unable to reach LRCLIB".to_string())?;
+        .map_err(|e| request_error("Unable to reach LRCLIB", e))?;
     if response.status() == StatusCode::NOT_FOUND {
         return Ok(None);
     }
@@ -206,7 +268,7 @@ async fn cover_image(client: &Client, kind: &str, id: &str) -> Result<Option<Str
             .get(url.clone())
             .send()
             .await
-            .map_err(|_| "Unable to reach Cover Art Archive".to_string())?;
+            .map_err(|e| request_error("Unable to reach Cover Art Archive", e))?;
         if reply.status().is_redirection() {
             let location = reply
                 .headers()
@@ -279,6 +341,7 @@ pub async fn artwork(
     artist: String,
     album: String,
     title: String,
+    network_mode: NetworkMode,
 ) -> Result<Option<String>, String> {
     for field in [&artist, &album, &title] {
         check_text(field)?;
@@ -289,8 +352,8 @@ pub async fn artwork(
     let _guard = COVER_LOCK.lock().await;
     check_backoff(&COVER_BACKOFF).await?;
     tokio::time::timeout(
-        Duration::from_secs(55),
-        artwork_lookup(&artist, &album, &title),
+        Duration::from_secs(90),
+        artwork_lookup(&artist, &album, &title, network_mode),
     )
     .await
     .map_err(|_| "Artwork lookup timed out; retry later".to_string())?
@@ -335,7 +398,7 @@ async fn recording_releases(
         .query(&[("query", query.as_str()), ("fmt", "json"), ("limit", "40")])
         .send()
         .await
-        .map_err(|_| "Unable to reach MusicBrainz recording search".to_string())?;
+        .map_err(|e| request_error("Unable to reach MusicBrainz recording search", e))?;
     let data = check_response(response, &COVER_BACKOFF)
         .await?
         .json::<RecordingSearch>()
@@ -361,16 +424,14 @@ async fn recording_releases(
     Ok(releases)
 }
 
-async fn artwork_lookup(artist: &str, album: &str, title: &str) -> Result<Option<String>, String> {
-    let client = client()?;
-    let image_client = Client::builder()
-        .user_agent(AGENT)
-        .https_only(true)
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(4))
-        .timeout(Duration::from_secs(8))
-        .build()
-        .map_err(|e| e.to_string())?;
+async fn artwork_lookup(
+    artist: &str,
+    album: &str,
+    title: &str,
+    network_mode: NetworkMode,
+) -> Result<Option<String>, String> {
+    let client = client(network_mode)?;
+    let image_client = network_client(network_mode, true)?;
     let base = album_base(album);
     let query = format!(
         "(release:{} OR release:{}) AND artist:{}",
@@ -384,7 +445,7 @@ async fn artwork_lookup(artist: &str, album: &str, title: &str) -> Result<Option
         .query(&[("query", query.as_str()), ("fmt", "json"), ("limit", "30")])
         .send()
         .await
-        .map_err(|_| "Unable to reach MusicBrainz".to_string())?;
+        .map_err(|e| request_error("Unable to reach MusicBrainz", e))?;
     let data = check_response(response, &COVER_BACKOFF)
         .await?
         .json::<ReleaseSearch>()
@@ -432,7 +493,7 @@ async fn artwork_lookup(artist: &str, album: &str, title: &str) -> Result<Option
             .query(&[("query", query.as_str()), ("fmt", "json"), ("limit", "20")])
             .send()
             .await
-            .map_err(|_| "Unable to reach MusicBrainz".to_string())?;
+            .map_err(|e| request_error("Unable to reach MusicBrainz", e))?;
         let result = check_response(response, &COVER_BACKOFF)
             .await?
             .json::<GroupSearch>()
@@ -454,4 +515,17 @@ async fn artwork_lookup(artist: &str, album: &str, title: &str) -> Result<Option
         }
     }
     Ok(None)
+}
+
+fn request_error(context: &str, error: reqwest::Error) -> String {
+    let category = if error.is_timeout() {
+        "connection or request timeout"
+    } else if error.is_connect() {
+        "connection failure"
+    } else if error.is_redirect() {
+        "redirect failure"
+    } else {
+        "request failure"
+    };
+    format!("{context}: {category}")
 }

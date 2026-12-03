@@ -47,8 +47,15 @@ async fn get_track_lyrics(
     artist: String,
     album: String,
     duration: f64,
+    network_mode: content::NetworkMode,
 ) -> Result<Option<content::Lyrics>, String> {
-    content::lyrics(title, artist, album, duration).await
+    let result = content::lyrics(title, artist, album, duration, network_mode).await;
+    match &result {
+        Ok(Some(_)) => eprintln!("[Content][Lyrics] Found"),
+        Ok(None) => eprintln!("[Content][Lyrics] Not found"),
+        Err(error) => eprintln!("[Content][Lyrics] Error: {error}"),
+    }
+    result
 }
 
 #[tauri::command]
@@ -56,8 +63,15 @@ async fn get_album_artwork(
     artist: String,
     album: String,
     title: String,
+    network_mode: content::NetworkMode,
 ) -> Result<Option<String>, String> {
-    content::artwork(artist, album, title).await
+    let result = content::artwork(artist, album, title, network_mode).await;
+    match &result {
+        Ok(Some(_)) => eprintln!("[Content][Artwork] Found"),
+        Ok(None) => eprintln!("[Content][Artwork] Not found"),
+        Err(error) => eprintln!("[Content][Artwork] Error: {error}"),
+    }
+    result
 }
 
 #[tauri::command]

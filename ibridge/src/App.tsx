@@ -274,7 +274,7 @@ function App() {
   const { lyrics, artwork, lyricKey } = useTrackContent(
     onlineContent && mediaReady,
     media?.title ?? "", media?.artist ?? "", media?.album ?? "", media?.duration ?? 0,
-    lookupRetry,
+    lookupRetry, preferences.networkMode,
   );
   const [brokenArtwork, setBrokenArtwork] = useState<string | null>(null);
   const cover = artwork.data && artwork.data !== brokenArtwork ? artwork.data : null;

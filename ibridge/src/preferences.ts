@@ -1,6 +1,8 @@
 // UI preferences only. Bluetooth targets and online lookup consent remain separate.
 export type StartupMode = "overview" | "media" | "mini";
+export type NetworkMode = "auto" | "ipv4" | "ipv6";
 export type Preferences = {
+  networkMode: NetworkMode;
   startup: StartupMode;
   dynamicColors: boolean;
   miniLyrics: boolean;
@@ -9,6 +11,7 @@ export type Preferences = {
   lyricsOffset: number;
 };
 export const DEFAULT_PREFERENCES: Preferences = {
+  networkMode: "auto",
   startup: "overview", dynamicColors: true, miniLyrics: false, miniPin: false,
   followLyrics: true, lyricsOffset: 0,
 };
@@ -19,6 +22,7 @@ export function normalizePreferences(value: unknown): Preferences {
   const offset = typeof raw.lyricsOffset === "number" && Number.isFinite(raw.lyricsOffset)
     ? Math.max(-10, Math.min(10, Math.round(raw.lyricsOffset * 2) / 2)) : 0;
   return {
+    networkMode: raw.networkMode === "ipv4" || raw.networkMode === "ipv6" ? raw.networkMode : "auto",
     startup: raw.startup === "media" || raw.startup === "mini" ? raw.startup : "overview",
     dynamicColors: bool("dynamicColors", true), miniLyrics: bool("miniLyrics", false),
     miniPin: bool("miniPin", false), followLyrics: bool("followLyrics", true), lyricsOffset: offset,

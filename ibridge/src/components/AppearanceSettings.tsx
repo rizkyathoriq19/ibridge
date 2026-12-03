@@ -1,6 +1,6 @@
 import { Tile } from "@carbon/react";
 import { DEFAULT_PREFERENCES } from "../preferences";
-import type { Preferences, StartupMode } from "../preferences";
+import type { Preferences, StartupMode, NetworkMode } from "../preferences";
 
 type Props = { value: Preferences; onChange: (patch: Partial<Preferences>) => void; storageError: boolean };
 export default function AppearanceSettings({ value, onChange, storageError }: Props) {
@@ -27,7 +27,12 @@ export default function AppearanceSettings({ value, onChange, storageError }: Pr
         {Array.from({ length: 41 }, (_, i) => (i - 20) / 2).map(n => <option key={n} value={n}>{n > 0 ? "+" : ""}{n.toFixed(1)} s</option>)}
       </select>
     </label>
+    <label className="pref-row"><span><strong>Network mode</strong><small className="muted">Online artwork and lyrics only. Existing requests may finish; new requests use the selected mode.</small></span>
+      <select className="pairing-select" value={value.networkMode} onChange={e => onChange({ networkMode: e.currentTarget.value as NetworkMode })}>
+        <option value="auto">Automatic (recommended)</option><option value="ipv4">IPv4 only</option><option value="ipv6">IPv6 only</option>
+      </select>
+    </label>
     {storageError && <p role="alert">Preferences could not be saved. Changes apply to this session only.</p>}
-    <button type="button" className="lyrics-follow" onClick={() => onChange(DEFAULT_PREFERENCES)}>Reset appearance preferences</button>
+    <button type="button" className="lyrics-follow" onClick={() => onChange({ ...DEFAULT_PREFERENCES, networkMode: value.networkMode })}>Reset appearance preferences</button>
   </Tile>;
 }
