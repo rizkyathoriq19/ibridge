@@ -1,0 +1,457 @@
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use reqwest::{Client, StatusCode};
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+use tokio::sync::Mutex;
+
+const AGENT: &str = "iBridge/0.1.0 (https://github.com/rizkyathoriq19/ibridge)";
+static LYRICS_LOCK: Mutex<()> = Mutex::const_new(());
+static COVER_LOCK: Mutex<()> = Mutex::const_new(());
+static LYRICS_BACKOFF: Mutex<Option<std::time::Instant>> = Mutex::const_new(None);
+static COVER_BACKOFF: Mutex<Option<std::time::Instant>> = Mutex::const_new(None);
+
+fn client() -> Result<Client, String> {
+    Client::builder()
+        .user_agent(AGENT)
+        .https_only(true)
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(12))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+fn check_text(value: &str) -> Result<(), String> {
+    if value.len() > 1024 {
+        return Err("Metadata too long".into());
+    }
+    Ok(())
+}
+
+async fn check_backoff(lock: &Mutex<Option<std::time::Instant>>) -> Result<(), String> {
+    if lock
+        .lock()
+        .await
+        .is_some_and(|until| until > std::time::Instant::now())
+    {
+        return Err("Provider rate limited; try again later".into());
+    }
+    Ok(())
+}
+
+async fn check_response(
+    response: reqwest::Response,
+    backoff: &Mutex<Option<std::time::Instant>>,
+) -> Result<reqwest::Response, String> {
+    if response.status() == StatusCode::TOO_MANY_REQUESTS
+        || response.status() == StatusCode::SERVICE_UNAVAILABLE
+    {
+        let seconds = response
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(60)
+            .clamp(1, 86400);
+        *backoff.lock().await = Some(std::time::Instant::now() + Duration::from_secs(seconds));
+        return Err("Provider rate limited or busy; try again later".into());
+    }
+    response.error_for_status().map_err(|e| {
+        format!(
+            "Provider request failed: {}",
+            e.status().map(|s| s.to_string()).unwrap_or_default()
+        )
+    })
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Lyrics {
+    pub instrumental: bool,
+    pub plain_lyrics: Option<String>,
+    pub synced_lyrics: Option<String>,
+}
+
+pub async fn lyrics(
+    title: String,
+    artist: String,
+    album: String,
+    duration: f64,
+) -> Result<Option<Lyrics>, String> {
+    for field in [&title, &artist, &album] {
+        check_text(field)?;
+    }
+    if title.trim().is_empty() || artist.trim().is_empty() {
+        return Ok(None);
+    }
+    let _guard = LYRICS_LOCK.lock().await;
+    check_backoff(&LYRICS_BACKOFF).await?;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let client = client()?;
+    let mut query = vec![("track_name", title), ("artist_name", artist)];
+    if !album.trim().is_empty() {
+        query.push(("album_name", album));
+    }
+    if duration.is_finite() && (1.0..=3600.0).contains(&duration) {
+        query.push(("duration", format!("{:.0}", duration)));
+    }
+    let response = client
+        .get("https://lrclib.net/api/get")
+        .query(&query)
+        .send()
+        .await
+        .map_err(|_| "Unable to reach LRCLIB".to_string())?;
+    if response.status() == StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let response = check_response(response, &LYRICS_BACKOFF).await?;
+    let result = response
+        .json::<Lyrics>()
+        .await
+        .map_err(|_| "Invalid LRCLIB response".to_string())?;
+    Ok(Some(result))
+}
+
+#[derive(Deserialize)]
+struct ReleaseSearch {
+    releases: Vec<Release>,
+}
+#[derive(Deserialize)]
+struct GroupSearch {
+    #[serde(rename = "release-groups")]
+    groups: Vec<Release>,
+}
+#[derive(Deserialize)]
+struct Release {
+    id: String,
+    title: String,
+    #[serde(rename = "artist-credit", default)]
+    artist_credit: Vec<ArtistCredit>,
+    #[serde(rename = "cover-art-archive")]
+    cover_art_archive: Option<CoverInfo>,
+    #[serde(rename = "release-group")]
+    release_group: Option<GroupId>,
+}
+#[derive(Deserialize)]
+struct GroupId {
+    id: String,
+}
+#[derive(Deserialize)]
+struct ArtistCredit {
+    name: String,
+    #[serde(default)]
+    joinphrase: String,
+}
+#[derive(Deserialize)]
+struct CoverInfo {
+    front: bool,
+}
+
+fn quote_lucene(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+fn normalized(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+fn album_base(text: &str) -> &str {
+    let text = text.trim();
+    for suffix in [" - single", " - ep", " (single)", " (ep)"] {
+        if text.to_ascii_lowercase().ends_with(suffix) {
+            return text[..text.len() - suffix.len()].trim();
+        }
+    }
+    text
+}
+fn uuid_like(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
+}
+fn matching(r: &Release, artist: &str, album: &str) -> bool {
+    let credit = r
+        .artist_credit
+        .iter()
+        .map(|a| format!("{}{}", a.name, a.joinphrase))
+        .collect::<Vec<_>>()
+        .join("");
+    uuid_like(&r.id)
+        && normalized(&credit) == normalized(artist)
+        && normalized(album_base(&r.title)) == normalized(album_base(album))
+}
+fn cover_host(url: &reqwest::Url) -> bool {
+    url.host_str().is_some_and(|h| {
+        h == "coverartarchive.org" || h == "archive.org" || h.ends_with(".archive.org")
+    }) && url.username().is_empty()
+        && url.password().is_none()
+        && url.port_or_known_default() == Some(443)
+}
+async fn cover_image(client: &Client, kind: &str, id: &str) -> Result<Option<String>, String> {
+    let mut url = reqwest::Url::parse(&format!(
+        "https://coverartarchive.org/{kind}/{id}/front-500"
+    ))
+    .map_err(|_| "Invalid cover URL".to_string())?;
+    let mut response = None;
+    for _ in 0..6 {
+        if !cover_host(&url) {
+            return Err("Unexpected artwork host".into());
+        }
+        let reply = client
+            .get(url.clone())
+            .send()
+            .await
+            .map_err(|_| "Unable to reach Cover Art Archive".to_string())?;
+        if reply.status().is_redirection() {
+            let location = reply
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .ok_or("Invalid cover redirect")?;
+            url = url
+                .join(location)
+                .map_err(|_| "Invalid cover redirect".to_string())?;
+            // CAA sometimes returns HTTP archive.org links. Upgrade, never send HTTP.
+            if url.scheme() == "http" {
+                url.set_scheme("https")
+                    .map_err(|_| "Invalid cover scheme")?;
+            }
+            if url.scheme() != "https" {
+                return Err("Unsafe cover redirect".into());
+            }
+            continue;
+        }
+        response = Some(reply);
+        break;
+    }
+    let mut response = response.ok_or("Too many cover redirects")?;
+    if response.status() == StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    response = check_response(response, &COVER_BACKOFF).await?;
+    let mime = match response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+    {
+        Some("image/jpeg") => "image/jpeg",
+        Some("image/png") => "image/png",
+        Some("image/webp") => "image/webp",
+        _ => return Ok(None),
+    };
+    const MAX: usize = 3 * 1024 * 1024;
+    if response.content_length().is_some_and(|n| n > MAX as u64) {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Unable to read cover image".to_string())?
+    {
+        if bytes.len() + chunk.len() > MAX {
+            return Ok(None);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let valid = match mime {
+        "image/jpeg" => bytes.starts_with(&[0xff, 0xd8, 0xff]),
+        "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "image/webp" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP".as_slice()),
+        _ => false,
+    };
+    if !valid {
+        return Ok(None);
+    }
+    Ok(Some(format!(
+        "data:{mime};base64,{}",
+        STANDARD.encode(bytes)
+    )))
+}
+
+pub async fn artwork(
+    artist: String,
+    album: String,
+    title: String,
+) -> Result<Option<String>, String> {
+    for field in [&artist, &album, &title] {
+        check_text(field)?;
+    }
+    if artist.trim().is_empty() || album_base(&album).is_empty() {
+        return Ok(None);
+    }
+    let _guard = COVER_LOCK.lock().await;
+    check_backoff(&COVER_BACKOFF).await?;
+    tokio::time::timeout(
+        Duration::from_secs(55),
+        artwork_lookup(&artist, &album, &title),
+    )
+    .await
+    .map_err(|_| "Artwork lookup timed out; retry later".to_string())?
+}
+
+#[derive(Deserialize)]
+struct RecordingSearch {
+    recordings: Vec<Recording>,
+}
+#[derive(Deserialize)]
+struct Recording {
+    title: String,
+    #[serde(rename = "artist-credit", default)]
+    artist_credit: Vec<ArtistCredit>,
+    #[serde(default)]
+    releases: Vec<Release>,
+}
+fn credit_key(s: &str) -> String {
+    normalized(s)
+        .replace(" featuring ", " & ")
+        .replace(" feat. ", " & ")
+        .replace(" feat ", " & ")
+        .replace(" and ", " & ")
+}
+async fn recording_releases(
+    client: &Client,
+    title: &str,
+    artist: &str,
+    album: &str,
+) -> Result<Vec<Release>, String> {
+    if title.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    let query = format!(
+        "recording:{} AND release:{}",
+        quote_lucene(title),
+        quote_lucene(album_base(album))
+    );
+    tokio::time::sleep(Duration::from_millis(1300)).await;
+    let response = client
+        .get("https://musicbrainz.org/ws/2/recording")
+        .query(&[("query", query.as_str()), ("fmt", "json"), ("limit", "40")])
+        .send()
+        .await
+        .map_err(|_| "Unable to reach MusicBrainz recording search".to_string())?;
+    let data = check_response(response, &COVER_BACKOFF)
+        .await?
+        .json::<RecordingSearch>()
+        .await
+        .map_err(|_| "Invalid MusicBrainz recording response".to_string())?;
+    let mut releases = Vec::new();
+    for record in data.recordings {
+        let credit = record
+            .artist_credit
+            .iter()
+            .map(|a| format!("{}{}", a.name, a.joinphrase))
+            .collect::<Vec<_>>()
+            .join("");
+        if normalized(&record.title) != normalized(title)
+            || credit_key(&credit) != credit_key(artist)
+        {
+            continue;
+        }
+        releases.extend(record.releases.into_iter().filter(|r| {
+            uuid_like(&r.id) && normalized(album_base(&r.title)) == normalized(album_base(album))
+        }));
+    }
+    Ok(releases)
+}
+
+async fn artwork_lookup(artist: &str, album: &str, title: &str) -> Result<Option<String>, String> {
+    let client = client()?;
+    let image_client = Client::builder()
+        .user_agent(AGENT)
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(8))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let base = album_base(album);
+    let query = format!(
+        "(release:{} OR release:{}) AND artist:{}",
+        quote_lucene(album),
+        quote_lucene(base),
+        quote_lucene(artist)
+    );
+    tokio::time::sleep(Duration::from_millis(1300)).await;
+    let response = client
+        .get("https://musicbrainz.org/ws/2/release")
+        .query(&[("query", query.as_str()), ("fmt", "json"), ("limit", "30")])
+        .send()
+        .await
+        .map_err(|_| "Unable to reach MusicBrainz".to_string())?;
+    let data = check_response(response, &COVER_BACKOFF)
+        .await?
+        .json::<ReleaseSearch>()
+        .await
+        .map_err(|_| "Invalid MusicBrainz response".to_string())?;
+    let mut matches: Vec<_> = data
+        .releases
+        .into_iter()
+        .filter(|r| matching(r, artist, album))
+        .collect();
+
+    if matches.is_empty() {
+        matches = recording_releases(&client, title, artist, album).await?;
+    }
+    matches.sort_by_key(|r| {
+        (
+            !r.cover_art_archive.as_ref().is_some_and(|c| c.front),
+            normalized(&r.title) != normalized(album),
+        )
+    });
+    let mut seen = std::collections::HashSet::new();
+    let mut groups = Vec::new();
+    for r in &matches {
+        if let Some(group) = &r.release_group {
+            if uuid_like(&group.id) && !groups.contains(&group.id) {
+                groups.push(group.id.clone());
+            }
+        }
+    }
+    for r in matches.iter().filter(|r| seen.insert(r.id.clone())).take(3) {
+        if let Some(image) = cover_image(&image_client, "release", &r.id).await? {
+            return Ok(Some(image));
+        }
+    }
+    if groups.is_empty() {
+        let query = format!(
+            "(release:{} OR release:{}) AND artist:{}",
+            quote_lucene(album),
+            quote_lucene(base),
+            quote_lucene(artist)
+        );
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        let response = client
+            .get("https://musicbrainz.org/ws/2/release-group")
+            .query(&[("query", query.as_str()), ("fmt", "json"), ("limit", "20")])
+            .send()
+            .await
+            .map_err(|_| "Unable to reach MusicBrainz".to_string())?;
+        let result = check_response(response, &COVER_BACKOFF)
+            .await?
+            .json::<GroupSearch>()
+            .await
+            .map_err(|_| "Invalid MusicBrainz release-group response".to_string())?;
+        for r in result
+            .groups
+            .into_iter()
+            .filter(|r| matching(r, artist, album))
+        {
+            if !groups.contains(&r.id) {
+                groups.push(r.id);
+            }
+        }
+    }
+    for id in groups.iter().take(2) {
+        if let Some(image) = cover_image(&image_client, "release-group", id).await? {
+            return Ok(Some(image));
+        }
+    }
+    Ok(None)
+}

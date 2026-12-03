@@ -237,7 +237,7 @@ pub async fn list_devices() -> Result<Vec<KnownDevice>, String> {
     Ok(devices)
 }
 
-static SELECTION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static SELECTION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn valid_address(address: &str) -> bool {
     let parts: Vec<_> = address.split(':').collect();

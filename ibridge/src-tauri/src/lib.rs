@@ -1,6 +1,12 @@
+mod content;
+mod daemon;
+mod desktop;
 mod device;
+mod discovery;
 mod events;
 mod mpris;
+mod pairing;
+mod setup;
 
 use tauri::{AppHandle, Emitter, Manager, State};
 use zbus::Connection;
@@ -35,6 +41,35 @@ async fn media_control(connection: State<'_, Connection>, action: String) -> Res
     mpris::control(connection.inner(), &action).await
 }
 
+#[tauri::command]
+async fn get_track_lyrics(
+    title: String,
+    artist: String,
+    album: String,
+    duration: f64,
+) -> Result<Option<content::Lyrics>, String> {
+    content::lyrics(title, artist, album, duration).await
+}
+
+#[tauri::command]
+async fn get_album_artwork(
+    artist: String,
+    album: String,
+    title: String,
+) -> Result<Option<String>, String> {
+    content::artwork(artist, album, title).await
+}
+
+#[tauri::command]
+async fn set_volume_target(
+    connection: State<'_, Connection>,
+    target: f64,
+    expected_owner: Option<String>,
+    step_hint: Option<f64>,
+) -> Result<mpris::VolumeAdjustment, String> {
+    mpris::set_volume_target(connection.inner(), target, expected_owner, step_hint).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -45,15 +80,35 @@ pub fn run() {
             app.manage(connection);
 
             events::start(app.handle().clone());
+            app.manage(desktop::MiniState::default());
+            if let Err(error) = desktop::setup_tray(app) {
+                eprintln!("[Tray] {error}");
+            }
 
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            setup::get_setup_status,
+            setup::configure_first_device,
+            pairing::get_pairing_status,
+            pairing::start_pairing,
+            pairing::answer_pairing,
+            pairing::cancel_pairing,
+            discovery::get_discovery_status,
+            discovery::start_discovery,
+            discovery::stop_discovery,
+            daemon::get_daemon_status,
+            daemon::daemon_action,
+            desktop::set_mini_window,
+            desktop::set_mini_pin,
             list_devices,
             select_device,
             get_device,
             get_media,
             media_control,
+            set_volume_target,
+            get_track_lyrics,
+            get_album_artwork,
         ])
         .run(tauri::generate_context!())
         .expect("error while running iBridge");

@@ -10,6 +10,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@carbon/icons-react": "11.92.0",
     "@carbon/react": "^1.121.0",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-opener": "^2",

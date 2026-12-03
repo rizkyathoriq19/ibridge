@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@carbon/icons-react':
+        specifier: 11.92.0
+        version: 11.92.0(react@19.3.1)
       '@carbon/react':
         specifier: ^1.121.0
         version: 1.121.0(react-dom@19.3.1(react@19.3.1))(react-is@18.3.1)(react@19.3.1)(sass@1.108.2)
