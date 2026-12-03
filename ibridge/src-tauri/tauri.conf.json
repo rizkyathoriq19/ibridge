@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "ibridge",
+  "productName": "iBridge",
   "version": "0.1.0",
   "identifier": "com.airzy.ibridge",
   "build": {
@@ -12,9 +12,9 @@
   "app": {
     "windows": [
       {
-        "title": "ibridge",
-        "width": 800,
-        "height": 600
+        "title": "iBridge",
+        "width": 1280,
+        "height": 800
       }
     ],
     "security": {
