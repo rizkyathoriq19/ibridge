@@ -53,9 +53,7 @@ fn network_client(mode: NetworkMode, image: bool) -> Result<Client, String> {
             builder.local_address(std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED))
         }
     };
-    if image {
-        builder = builder.redirect(reqwest::redirect::Policy::none());
-    }
+    builder = builder.redirect(reqwest::redirect::Policy::none());
     let client = builder
         .build()
         .map_err(|_| "Unable to initialize HTTP client".to_string())?;
@@ -116,12 +114,50 @@ async fn check_response(
         *backoff.lock().await = Some(std::time::Instant::now() + Duration::from_secs(seconds));
         return Err("Provider rate limited or busy; try again later".into());
     }
+    if response.status().is_redirection() {
+        return Err("Unexpected provider redirect".into());
+    }
     response.error_for_status().map_err(|e| {
         format!(
             "Provider request failed: {}",
             e.status().map(|s| s.to_string()).unwrap_or_default()
         )
     })
+}
+
+// Bound both advertised and actual bytes, including chunked HTTP responses.
+async fn bounded_json<T: serde::de::DeserializeOwned>(
+    mut response: reqwest::Response,
+    max: usize,
+) -> Result<T, String> {
+    let mime = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .unwrap_or("")
+        .trim();
+    if !mime.eq_ignore_ascii_case("application/json") {
+        return Err("Unexpected provider JSON content type".into());
+    }
+    if response
+        .content_length()
+        .is_some_and(|length| length > max as u64)
+    {
+        return Err("Provider JSON response too large".into());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Unable to read provider JSON".to_string())?
+    {
+        if chunk.len() > max.saturating_sub(bytes.len()) {
+            return Err("Provider JSON response too large".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| "Invalid provider JSON response".into())
 }
 
 #[derive(Deserialize, Serialize)]
@@ -166,10 +202,7 @@ pub async fn lyrics(
         return Ok(None);
     }
     let response = check_response(response, &LYRICS_BACKOFF).await?;
-    let result = response
-        .json::<Lyrics>()
-        .await
-        .map_err(|_| "Invalid LRCLIB response".to_string())?;
+    let result = bounded_json::<Lyrics>(response, 512 * 1024).await?;
     Ok(Some(result))
 }
 
@@ -248,9 +281,11 @@ fn matching(r: &Release, artist: &str, album: &str) -> bool {
         && normalized(album_base(&r.title)) == normalized(album_base(album))
 }
 fn cover_host(url: &reqwest::Url) -> bool {
-    url.host_str().is_some_and(|h| {
-        h == "coverartarchive.org" || h == "archive.org" || h.ends_with(".archive.org")
-    }) && url.username().is_empty()
+    url.scheme() == "https"
+        && url.host_str().is_some_and(|h| {
+            h == "coverartarchive.org" || h == "archive.org" || h.ends_with(".archive.org")
+        })
+        && url.username().is_empty()
         && url.password().is_none()
         && url.port_or_known_default() == Some(443)
 }
@@ -399,11 +434,11 @@ async fn recording_releases(
         .send()
         .await
         .map_err(|e| request_error("Unable to reach MusicBrainz recording search", e))?;
-    let data = check_response(response, &COVER_BACKOFF)
-        .await?
-        .json::<RecordingSearch>()
-        .await
-        .map_err(|_| "Invalid MusicBrainz recording response".to_string())?;
+    let data = bounded_json::<RecordingSearch>(
+        check_response(response, &COVER_BACKOFF).await?,
+        2 * 1024 * 1024,
+    )
+    .await?;
     let mut releases = Vec::new();
     for record in data.recordings {
         let credit = record
@@ -446,11 +481,11 @@ async fn artwork_lookup(
         .send()
         .await
         .map_err(|e| request_error("Unable to reach MusicBrainz", e))?;
-    let data = check_response(response, &COVER_BACKOFF)
-        .await?
-        .json::<ReleaseSearch>()
-        .await
-        .map_err(|_| "Invalid MusicBrainz response".to_string())?;
+    let data = bounded_json::<ReleaseSearch>(
+        check_response(response, &COVER_BACKOFF).await?,
+        2 * 1024 * 1024,
+    )
+    .await?;
     let mut matches: Vec<_> = data
         .releases
         .into_iter()
@@ -494,11 +529,11 @@ async fn artwork_lookup(
             .send()
             .await
             .map_err(|e| request_error("Unable to reach MusicBrainz", e))?;
-        let result = check_response(response, &COVER_BACKOFF)
-            .await?
-            .json::<GroupSearch>()
-            .await
-            .map_err(|_| "Invalid MusicBrainz release-group response".to_string())?;
+        let result = bounded_json::<GroupSearch>(
+            check_response(response, &COVER_BACKOFF).await?,
+            2 * 1024 * 1024,
+        )
+        .await?;
         for r in result
             .groups
             .into_iter()

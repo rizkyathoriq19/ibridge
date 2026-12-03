@@ -72,6 +72,87 @@ async function removeCover(key: string) {
   } catch { /* Cache is optional. */ }
 }
 
+// Cache successful lyrics locally, not provider errors or missing results.
+// The cache is optional and never consulted when online content is disabled.
+const LYRICS_DB = "ibridge-lyrics-v1";
+const LYRICS_STORE = "lyrics";
+const LYRICS_TTL = 7 * 24 * 60 * 60 * 1000;
+const LYRICS_MAX_ENTRIES = 64;
+const LYRICS_MAX_TOTAL = 4 * 1024 * 1024; // UTF-16 byte estimate
+const LYRICS_MAX_ITEM = 256 * 1024;
+let lyricDbPromise: Promise<IDBDatabase> | undefined;
+type LyricRow = { key: string; data: Lyrics; saved: number };
+
+function validLyrics(value: unknown): value is Lyrics {
+  if (typeof value !== "object" || value === null) return false;
+  const row = value as Partial<Lyrics>;
+  return typeof row.instrumental === "boolean"
+    && (row.plainLyrics === null || typeof row.plainLyrics === "string")
+    && (row.syncedLyrics === null || typeof row.syncedLyrics === "string")
+    && (row.instrumental || Boolean(row.plainLyrics?.trim() || row.syncedLyrics?.trim()))
+    && (JSON.stringify(row).length * 2 <= LYRICS_MAX_ITEM);
+}
+
+function openLyricDb() {
+  if (!lyricDbPromise) lyricDbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(LYRICS_DB, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore(LYRICS_STORE, { keyPath: "key" });
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => { db.close(); lyricDbPromise = undefined; };
+      resolve(db);
+    };
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error("Lyrics cache unavailable"));
+  }).catch(error => { lyricDbPromise = undefined; throw error; });
+  return lyricDbPromise;
+}
+
+async function readLyrics(key: string): Promise<Lyrics | null> {
+  try {
+    const db = await openLyricDb();
+    return await new Promise<Lyrics | null>((resolve, reject) => {
+      const request = db.transaction(LYRICS_STORE, "readonly").objectStore(LYRICS_STORE).get(key);
+      request.onsuccess = () => {
+        const row = request.result as LyricRow | undefined;
+        const age = Date.now() - (row?.saved ?? 0);
+        resolve(row && Number.isFinite(age) && age >= 0 && age < LYRICS_TTL && validLyrics(row.data) ? row.data : null);
+      };
+      request.onerror = () => reject(request.error);
+    });
+  } catch { return null; }
+}
+
+async function saveLyrics(key: string, data: Lyrics) {
+  if (!validLyrics(data)) return;
+  try {
+    const db = await openLyricDb();
+    const tx = db.transaction(LYRICS_STORE, "readwrite");
+    const store = tx.objectStore(LYRICS_STORE);
+    const now = Date.now();
+    store.put({ key, data, saved: now });
+    const all = store.getAll();
+    all.onsuccess = () => {
+      const rows = all.result as LyricRow[];
+      rows.sort((a, b) => b.saved - a.saved);
+      let size = 0, count = 0;
+      for (const row of rows) {
+        const age = now - row.saved;
+        if (!Number.isFinite(age) || age < 0 || age >= LYRICS_TTL || !validLyrics(row.data)) {
+          store.delete(row.key); continue;
+        }
+        const bytes = (row.key.length + JSON.stringify(row.data).length) * 2;
+        if (count >= LYRICS_MAX_ENTRIES || size + bytes > LYRICS_MAX_TOTAL) {
+          store.delete(row.key); continue;
+        }
+        count++; size += bytes;
+      }
+    };
+    // Quota and storage failures are intentionally non-fatal.
+    tx.onerror = () => {};
+  } catch { /* Cache is optional. */ }
+}
+
 const pendingLyrics = new Map<string, Promise<Lyrics | null>>();
 const pendingArt = new Map<string, Promise<string | null>>();
 
@@ -84,9 +165,13 @@ function lookup<T>(key: string, requestKey: string, cache: Map<string, T | null>
     if (isArt) {
       const disk = await readCover(key);
       if (disk) return disk as T;
+    } else if (Object.is(cache, lyricCache)) {
+      const disk = await readLyrics(key);
+      if (disk) return disk as T;
     }
     const value = await request();
     if (isArt && typeof value === "string") void saveCover(key, value);
+    else if (Object.is(cache, lyricCache) && validLyrics(value)) void saveLyrics(key, value);
     return value;
   };
   const task = source().then(value => {
