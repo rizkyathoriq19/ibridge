@@ -11,7 +11,7 @@ use bluer::{
 };
 
 use futures::{StreamExt, pin_mut};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const ENTITY_ATTRIBUTE_UUID: Uuid = Uuid::from_u128(0xc6b2f38c23ab46d8a6aba3a870bbd5d7);
@@ -98,6 +98,7 @@ pub async fn watch_metadata(device: &Device, characteristic: &Characteristic) ->
             device,
             characteristic,
             None,
+            None,
         ) => result,
 
         result = tokio::signal::ctrl_c() => {
@@ -112,6 +113,7 @@ pub async fn listen_metadata(
     device: &Device,
     characteristic: &Characteristic,
     mpris: Option<&Mpris>,
+    ready_at: Option<&mut Option<Instant>>,
 ) -> Result<()> {
     let notifications = characteristic
         .notify()
@@ -137,6 +139,10 @@ pub async fn listen_metadata(
 
     if let Some(mpris) = mpris {
         mpris.publish(Some(&state), false).await?;
+    }
+
+    if let Some(ready_at) = ready_at {
+        *ready_at = Some(Instant::now());
     }
 
     let mut health_check = tokio::time::interval(Duration::from_secs(3));
