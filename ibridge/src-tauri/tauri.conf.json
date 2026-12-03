@@ -41,7 +41,10 @@
         "frame-src": "'none'",
         "base-uri": "'none'",
         "form-action": "'none'"
-      }
+      },
+      "capabilities": [
+        "default"
+      ]
     }
   },
   "bundle": {
