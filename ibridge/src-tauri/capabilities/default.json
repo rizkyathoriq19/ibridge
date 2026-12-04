@@ -28,6 +28,9 @@
     "allow-media-control",
     "allow-set-volume-target",
     "allow-get-track-lyrics",
-    "allow-get-album-artwork"
+    "allow-get-album-artwork",
+    "allow-get-mirroring-status",
+    "allow-start-mirroring",
+    "allow-stop-mirroring"
   ]
 }

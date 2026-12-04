@@ -28,6 +28,7 @@ import { useTrackContent, clearMissingTrackContent, invalidateArtwork } from "./
 import { readPreferences, writePreferences } from "./preferences";
 import type { Preferences } from "./preferences";
 import AppearanceSettings from "./components/AppearanceSettings";
+import MirroringSettings from "./components/MirroringSettings";
 import "./App.scss";
 
 type MediaSnapshot = {
@@ -476,6 +477,7 @@ function App() {
             <>
             <DaemonSettings mediaReady={mediaReady} />
             <AppearanceSettings value={preferences} onChange={updatePreferences} storageError={preferencesError} />
+            <MirroringSettings />
             <Tile>
               <h3>Application settings</h3>
               <div className="online-setting">

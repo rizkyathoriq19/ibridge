@@ -4,6 +4,7 @@ mod desktop;
 mod device;
 mod discovery;
 mod events;
+mod mirroring;
 mod mpris;
 mod pairing;
 mod setup;
@@ -101,6 +102,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            mirroring::get_mirroring_status,
+            mirroring::start_mirroring,
+            mirroring::stop_mirroring,
             setup::get_setup_status,
             setup::configure_first_device,
             pairing::get_pairing_status,
@@ -123,6 +127,11 @@ pub fn run() {
             get_track_lyrics,
             get_album_artwork,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running iBridge");
+        .build(tauri::generate_context!())
+        .expect("error while building iBridge")
+        .run(|_, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                mirroring::shutdown();
+            }
+        });
 }

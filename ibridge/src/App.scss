@@ -1044,3 +1044,6 @@ body,
   .lyrics-empty-action { transition: none; }
   .lyrics-empty-action:active { transform: none; }
 }
+
+/* AirPlay session output; never persisted by this component. */
+.mirror-output { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: 240px; padding: 12px; font-size: 12px; background: var(--cds-layer-02, #262626); }

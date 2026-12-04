@@ -1,5 +1,8 @@
 fn main() {
     const COMMANDS: &[&str] = &[
+        "get_mirroring_status",
+        "start_mirroring",
+        "stop_mirroring",
         "get_setup_status",
         "configure_first_device",
         "get_pairing_status",
